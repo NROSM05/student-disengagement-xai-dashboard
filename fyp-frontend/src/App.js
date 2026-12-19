@@ -22,6 +22,18 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const projectAppId = 'final-year-project-b2b91';
 
+const api = axios.create({
+  baseURL: process.env.REACT_APP_API_URL || (process.env.NODE_ENV === 'development'
+    ? 'http://127.0.0.1:8000' : 'https://student-disengagement-xai-dashboard.onrender.com'),
+  timeout: 45000
+});
+api.interceptors.request.use(async config => {
+  const current = auth.currentUser;
+  if (!current) throw new Error('Sign in required');
+  config.headers.Authorization = 'Bearer ' + await current.getIdToken();
+  return config;
+});
+
 const App = () => {
   const [view, setView] = useState('home');
   const [user, setUser] = useState(null);
@@ -74,7 +86,7 @@ const App = () => {
         setCohortLoading(true);
         setError(null); // Clear previous errors
         try {
-          const res = await axios.get('https://student-disengagement-xai-dashboard.onrender.com/students');
+          const res = await api.get('/students');
           setCohort(res.data);
         } catch (err) {
           setError("Connectivity Error: Backend server unreachable. Check if FastAPI is running on port 8000.");
@@ -144,86 +156,59 @@ const App = () => {
     }
   };
 
+  const version = React.useRef(0);
+  const resetAnalysis = () => {
+    version.current += 1;
+    setLoading(false);
+    setGeminiLoading(false);
+    setResultA(null);
+    setIntervention(null);
+    setError(null);
+  };
+
   const handleAnalyze = async () => {
+    resetAnalysis();
+    const request = version.current;
     setLoading(true);
+    try {
+      const { data } = await api.post('/predict', studentA);
+      if (version.current === request) setResultA(data);
+    } catch {
+      if (version.current === request) setError('Prediction unavailable. Check the inputs and server.');
+    } finally {
+      if (version.current === request) setLoading(false);
+    }
+  };
+
+  const requestDraft = async (mode) => {
+    if (!resultA || !user || geminiLoading) return;
+    const request = ++version.current;
+    setGeminiLoading(true);
     setError(null);
     try {
-      const response = await axios.post('https://student-disengagement-xai-dashboard.onrender.com/predict', studentA);
-      setResultA(response.data);
-    } catch (err) {
-      setError("AI Model Server Offline. Please restart the Python backend.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const generateAIAssistance = async () => {
-    if (!resultA) return;
-    setGeminiLoading(true);
-    setIntervention(null);
-    const geminiKey = process.env.REACT_APP_GEMINI_API_KEY; 
-
-    try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${geminiKey}`;      
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: `Act as a Senior Advisor at Kingston University. Brief a Professor on Student ${selectedId}: Prediction ${resultA.success_prediction}, Clicks ${studentA.total_clicks}, Score ${studentA.avg_score}%. Use third person. Focus on academic strategy.` }] }]
-        })
+      const { data } = await api.post('/generate-advice', {
+        total_clicks: Number(studentA.total_clicks),
+        avg_score: Number(studentA.avg_score),
+        prediction: resultA.success_prediction,
+        probability: resultA.probability,
+        mode
       });
-
-      const data = await response.json();
-
-      if (response.ok && data.candidates?.[0]?.content?.parts?.[0]?.text) {
-        setIntervention(data.candidates[0].content.parts[0].text);
-      } else {
-        throw new Error("API Latency");
-      }
+      if (version.current !== request) return;
+      const source = data.source === 'gemini' ? 'Gemini' : 'Rule-based template';
+      const title = mode === 'email' ? 'Email draft – review before use' : 'Advisor briefing';
+      setIntervention(title + ' · ' + source + '\n\n' + data.advice);
     } catch (err) {
-      // SMART FALLBACK LOGIC
-      let advice = "";
-      
-      if (resultA.success_prediction === 'Pass') {
-        advice = `EXECUTIVE BRIEFING - STUDENT ${selectedId}\n\nANALYSIS: Strong engagement detected. With ${studentA.total_clicks} clicks and an ${studentA.avg_score}% average, this student is a 'High Performer' within the ${studentA.region} cohort.\n\nRECOMMENDATION: Maintain current trajectory. Consider inviting the student to act as a peer-mentor for the module to further solidify their leadership and subject mastery.`;
-      } else {
-        advice = `EXECUTIVE BRIEFING - STUDENT ${selectedId}\n\nANALYSIS: Disengagement risk detected. Despite regional trends, the current engagement of ${studentA.total_clicks} clicks is insufficient to secure a passing grade.\n\nRECOMMENDATION: Immediate Stage 1 intervention required. Tutors should conduct a 'Skills Gap' analysis to identify if the disengagement is due to academic difficulty or external barriers.`;
-      }
-
-      setIntervention(advice);
-      console.error("Gemini Handshake Failed - Switched to Smart Fallback");
+      if (version.current !== request) return;
+      const status = err.response?.status;
+      setError(status === 429 ? 'Draft limit reached. Try again in a minute.'
+        : status === 401 ? 'Sign in again to request a draft.'
+        : 'Draft unavailable. Check the connection and try again.');
     } finally {
-      setGeminiLoading(false);
+      if (version.current === request) setGeminiLoading(false);
     }
   };
-
-  const handleEmailStudent = async () => {
-    if (!resultA) return;
-    setGeminiLoading(true);
-    const geminiKey = process.env.REACT_APP_GEMINI_API_KEY; 
-
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${geminiKey}`;      
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: `Draft a professional, supportive email to Kingston Student ${selectedId}. Activity: ${studentA.total_clicks} clicks. Result: ${resultA.success_prediction}. Invite to tutorial. Output ONLY email content.` }] }]
-        })
-      });
-
-      const data = await response.json();
-      if (response.ok && data.candidates?.[0]?.content?.parts?.[0]?.text) {
-        setIntervention(data.candidates[0].content.parts[0].text);
-      } else {
-        throw new Error("Email Generation Latency");
-      }
-    } catch (err) {
-      setIntervention(`Subject: Support and Resources for Student ${selectedId}\n\nDear Student,\n\nWe noticed your recent engagement levels on the VLE. We would like to invite you to a brief 1-to-1 tutorial to ensure you have all the resources needed for your success. Please let us know your availability.\n\nBest regards,\nFaculty Support Team`);
-    } finally {
-      setGeminiLoading(false);
-    }
-  };
+  const generateAIAssistance = () => requestDraft('advice');
+  const handleEmailStudent = () => requestDraft('email');
 
   const downloadReport = (data) => {
     const reportData = data?.studentMetrics ? data : { studentMetrics: studentA, strategy: intervention, prediction: resultA?.success_prediction };
@@ -276,6 +261,7 @@ CONFIDENTIAL
   };
 
   const reloadFromLog = (log) => {
+    resetAnalysis();
     setSelectedId(log.studentMetrics?.student_id || 'Historical Case');
     setStudentA(log.studentMetrics);
     setResultA(null);
@@ -284,6 +270,7 @@ CONFIDENTIAL
   };
 
   const loadStudentFromCohort = (s) => {
+    resetAnalysis();
     setSelectedId(s.id_student);
     setStudentA({ 
       gender: s.gender || 'M',
@@ -300,6 +287,9 @@ CONFIDENTIAL
 
   const handleLogout = async () => {
     try {
+      resetAnalysis();
+      setCohort([]);
+      setInterventions([]);
       await signOut(auth);
     } catch (err) {
       console.error("Logout failed:", err);
@@ -348,9 +338,9 @@ CONFIDENTIAL
                 <div className="flex justify-between items-end">
                   <div>
                     <h2 className="text-3xl font-black tracking-tighter text-slate-900 leading-none mb-2">OULAD Records</h2>
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Global Trends • Avg Score: {Math.round(cohortAverages.score)}%</p>
+                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Displayed cohort • Avg Score: {Math.round(cohortAverages.score)}%</p>
                   </div>
-                  <button onClick={() => setFilterRiskOnly(!filterRiskOnly)} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-black uppercase transition shadow-sm border ${filterRiskOnly ? 'bg-rose-500 text-white border-rose-600' : 'bg-white text-slate-400 border-slate-200'}`}><AlertTriangle size={14}/> {filterRiskOnly ? 'Show All' : 'High Risk'}</button>
+                  <button onClick={() => setFilterRiskOnly(!filterRiskOnly)} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-black uppercase transition shadow-sm border ${filterRiskOnly ? 'bg-rose-500 text-white border-rose-600' : 'bg-white text-slate-400 border-slate-200'}`}><AlertTriangle size={14}/> {filterRiskOnly ? 'Show All' : 'Low score or activity'}</button>
                 </div>
                 <div className="bg-white rounded-[32px] border border-slate-100 shadow-xl overflow-hidden">
                   {cohortLoading ? (
@@ -391,7 +381,7 @@ CONFIDENTIAL
                         </div>
                     )}
                     <h2 className="text-sm font-black mb-8 uppercase tracking-widest flex items-center gap-3 text-slate-400"><SlidersHorizontal size={16} /> Parameters</h2>
-                    <StudentForm data={studentA} setData={setStudentA} />
+                    <StudentForm data={studentA} setData={next => { resetAnalysis(); setStudentA(next); }} />
                     <button onClick={handleAnalyze} className="w-full mt-10 py-5 bg-blue-600 text-white rounded-2xl font-black shadow-xl hover:bg-blue-700 transition active:scale-95 flex items-center justify-center gap-3" disabled={loading}>
                       {loading ? <Loader2 className="animate-spin" /> : <Activity size={20} />} RUN AI MODEL
                     </button>
@@ -413,7 +403,7 @@ CONFIDENTIAL
                                         <button onClick={() => downloadReport({})} className="bg-white/10 hover:bg-white/20 p-2 rounded-full transition text-white" title="Download Report"><Download size={16} /></button>
                                     </>
                                 )}
-                                {!geminiLoading && <button onClick={generateAIAssistance} className="bg-white/10 hover:bg-white/20 px-5 py-2 rounded-full text-[10px] font-black tracking-widest transition">RE-EVALUATE</button>}
+                                {!geminiLoading && <button onClick={generateAIAssistance} className="bg-white/10 hover:bg-white/20 px-5 py-2 rounded-full text-[10px] font-black tracking-widest transition">GET ADVICE</button>}
                             </div>
                         </div>
                         {geminiLoading ? (
@@ -429,7 +419,7 @@ CONFIDENTIAL
                                 </div>
                             </div>
                         ) : (
-                            <div className="py-20 text-center border-2 border-dashed border-white/5 rounded-3xl opacity-30 text-[10px] uppercase font-black tracking-[0.4em]">Consult AI Advisor</div>
+                            <div className="py-20 text-center border-2 border-dashed border-white/5 rounded-3xl opacity-30 text-[10px] uppercase font-black tracking-[0.4em]">Select Get Advice to request advice</div>
                         )}
                       </div>
                     </>
@@ -477,7 +467,13 @@ CONFIDENTIAL
 const HomeView = ({ setView }) => (
   <div className="min-h-screen flex flex-col items-center justify-center bg-white p-6 text-center">
     <div className="bg-blue-600 p-5 rounded-[2.5rem] text-white shadow-2xl mb-10 transform -rotate-6"><BrainCircuit size={60} /></div>
-    <h1 className="text-6xl md:text-8xl font-black tracking-tighter mb-8 text-slate-900 leading-tight">Intelligence-Led <br/><span className="text-blue-600 underline decoration-blue-200 underline-offset-8 uppercase">Early Warning.</span></h1>
+    <h1 className="text-6xl md:text-8xl font-black tracking-tighter mb-8 text-slate-900 leading-tight">Student Risk <br/><span className="text-blue-600 underline decoration-blue-200 underline-offset-8 uppercase">Explained.</span></h1>
+    <details className="max-w-lg mb-8 text-left rounded-2xl bg-slate-50 p-5">
+      <summary className="cursor-pointer text-blue-700 font-bold">See a sample case without signing in</summary>
+      <p className="mt-4">Example from the OULAD dashboard · 281 clicks · 0% recorded assessment average</p>
+      <p className="my-3">The model flagged academic risk. A zero can also mean missing assessments. A tutor should check the record and offer a conversation before drawing conclusions.</p>
+      <p className="text-sm">Static example · Academic prototype · No email is sent.</p>
+    </details>
     <button onClick={() => setView('auth')} className="bg-slate-900 hover:bg-slate-800 text-white px-12 py-6 rounded-3xl font-black text-xl shadow-2xl transition flex items-center gap-4">Access Faculty Portal <ArrowRight /></button>
   </div>
 );
@@ -508,13 +504,13 @@ const StudentForm = ({ data, setData }) => (
         <input type="number" className="w-full p-5 bg-slate-50 rounded-2xl border-none ring-1 ring-slate-200 focus:ring-2 focus:ring-blue-500 font-bold shadow-inner transition" value={data.total_clicks} onChange={(e) => setData({ ...data, total_clicks: parseInt(e.target.value) || 0 })} />
       </div>
       <div className="space-y-2">
-        <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Exam Avg (%)</label>
+        <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Assessment avg (%)</label>
         <input type="number" className="w-full p-5 bg-slate-50 rounded-2xl border-none ring-1 ring-slate-200 focus:ring-2 focus:ring-blue-500 font-bold shadow-inner transition" value={data.avg_score} onChange={(e) => setData({ ...data, avg_score: parseFloat(e.target.value) || 0 })} />
       </div>
     </div>
     <div className="space-y-2 text-left">
       <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Geography</label>
-      <select className="w-full p-5 bg-slate-50 rounded-2xl ring-1 ring-slate-200 font-bold text-xs shadow-inner" value={data.region} onChange={(e) => setData({ ...data, region: e.target.value })}><option>London Region</option><option>Scotland</option><option>Wales</option><option>Ireland</option><option>North Western Region</option></select>
+      <select className="w-full p-5 bg-slate-50 rounded-2xl ring-1 ring-slate-200 font-bold text-xs shadow-inner" value={data.region} onChange={(e) => setData({ ...data, region: e.target.value })}>{Array.from(new Set([data.region, 'London Region', 'Scotland', 'Wales', 'Ireland', 'North Western Region'])).map(region => <option key={region}>{region}</option>)}</select>
     </div>
   </div>
 );
@@ -531,7 +527,7 @@ const ResultCard = ({ result }) => {
         <div><p className={`text-8xl font-black tracking-tighter leading-none ${isPass ? 'text-emerald-800' : 'text-rose-800'}`}>{result.success_prediction}</p></div>
         <div className="text-right">
           <p className="text-5xl font-black text-slate-900 leading-none">{Math.round(result.probability * 100)}%</p>
-          <p className="text-[10px] text-slate-400 font-black uppercase tracking-widest mt-2">Confidence Level</p>
+          <p className="text-[10px] text-slate-400 font-black uppercase tracking-widest mt-2">Estimated pass probability</p>
         </div>
       </div>
     </div>
@@ -541,7 +537,7 @@ const ResultCard = ({ result }) => {
 const XAIChart = ({ result }) => {
   const labelMap = { 'total_clicks': 'Activity', 'avg_score': 'Performance' };
   const data = Object.entries(result.feature_importance).map(([name, value]) => ({
-    name: labelMap[name] || name.replace('highest_education_', '').replace('region_', '').replace('_', ' ').replace('age band', 'Age'),
+    name: labelMap[name] || name.replaceAll('_', ' '),
     value
   })).sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, 5);
 
@@ -549,7 +545,7 @@ const XAIChart = ({ result }) => {
     <div className="bg-white p-10 rounded-[3rem] border border-slate-100 shadow-xl h-80 overflow-hidden relative">
       <div className="flex justify-between items-center mb-10">
         <h4 className="text-[11px] font-black uppercase text-slate-400 tracking-[0.3em] flex items-center gap-3"><Activity size={18} className="text-blue-500" /> Decision Drivers</h4>
-        <span className="text-[9px] font-bold text-slate-300 uppercase underline decoration-blue-100 decoration-4 italic">Benchmarking Enabled</span>
+        <span className="text-[9px] font-bold text-slate-300 uppercase underline decoration-blue-100 decoration-4 italic">Green raises · Red lowers pass estimate</span>
       </div>
       <div className="h-[200px]">
         <ResponsiveContainer width="100%" height="100%">
