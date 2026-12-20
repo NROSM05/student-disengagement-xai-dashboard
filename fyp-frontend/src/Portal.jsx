@@ -3,12 +3,12 @@ import axios from 'axios';
 import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import { getFirestore, doc, setDoc, collection, addDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, ReferenceLine } from 'recharts';
-import { Activity, BrainCircuit, Sparkles, MessageSquareQuote, Loader2, RefreshCw, SlidersHorizontal, LogIn, UserPlus, ArrowRight, LogOut, Save, History, ClipboardList, Users, UserCircle, Search, Filter, User, Download, Fingerprint, ArrowUpDown, ChevronUp, ChevronDown, Mail, AlertTriangle, ExternalLink, Copy, AlertCircle } from 'lucide-react';
+import { Activity, BrainCircuit, Sparkles, Loader2, SlidersHorizontal, LogIn, UserPlus, LogOut, Save, History, Users, UserCircle, Download, Fingerprint, ArrowUpDown, ChevronUp, ChevronDown, Mail, AlertTriangle, ExternalLink, AlertCircle } from 'lucide-react';
 
+const XAIChart = React.lazy(() => import('./Chart'));
 // --- FIREBASE CONFIG ---
 const firebaseConfig = {
-  apiKey: process.env.REACT_APP_FIREBASE_API_KEY,
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
   authDomain: "final-year-project-b2b91.firebaseapp.com",
   projectId: "final-year-project-b2b91",
   storageBucket: "final-year-project-b2b91.firebasestorage.app",
@@ -23,7 +23,7 @@ const db = getFirestore(app);
 const projectAppId = 'final-year-project-b2b91';
 
 const api = axios.create({
-  baseURL: process.env.REACT_APP_API_URL || (process.env.NODE_ENV === 'development'
+  baseURL: import.meta.env.VITE_API_URL || (import.meta.env.DEV
     ? 'http://127.0.0.1:8000' : 'https://student-disengagement-xai-dashboard.onrender.com'),
   timeout: 45000
 });
@@ -34,8 +34,8 @@ api.interceptors.request.use(async config => {
   return config;
 });
 
-const App = () => {
-  const [view, setView] = useState('home');
+const Portal = ({ goHome }) => {
+  const [view, setView] = useState('auth');
   const [user, setUser] = useState(null);
   const [isLogin, setIsLogin] = useState(true);
   const [authLoading, setAuthLoading] = useState(false);
@@ -89,7 +89,9 @@ const App = () => {
           const res = await api.get('/students');
           setCohort(res.data);
         } catch (err) {
-          setError("Connectivity Error: Backend server unreachable. Check if FastAPI is running on port 8000.");
+          setError(err.response?.status === 401 ? 'Please sign in again.' :
+            err.response ? 'Student records unavailable (HTTP ' + err.response.status + ').' :
+            'Unable to connect to the dashboard API.');
           console.error("Backend offline.");
         } finally {
           setCohortLoading(false);
@@ -172,7 +174,7 @@ const App = () => {
     setLoading(true);
     try {
       const { data } = await api.post('/predict', studentA);
-      if (version.current === request) setResultA(data);
+      if (version.current === request) setResultA({ ...data, predictedAt: Date.now() });
     } catch {
       if (version.current === request) setError('Prediction unavailable. Check the inputs and server.');
     } finally {
@@ -210,33 +212,20 @@ const App = () => {
   const generateAIAssistance = () => requestDraft('advice');
   const handleEmailStudent = () => requestDraft('email');
 
-  const downloadReport = (data) => {
-    const reportData = data?.studentMetrics ? data : { studentMetrics: studentA, strategy: intervention, prediction: resultA?.success_prediction };
-    const content = `
-KINGSTON UNIVERSITY - ACADEMIC INTERVENTION REPORT
---------------------------------------------------
-Student ID: ${reportData.studentMetrics?.student_id || selectedId || 'N/A'}
-Generated: ${new Date().toLocaleString()}
-Staff: ${user?.email}
-
-METRICS:
-- AI Prediction: ${reportData.prediction}
-- Engagement: ${reportData.studentMetrics?.total_clicks} clicks
-- Avg Score: ${reportData.studentMetrics?.avg_score}%
-- Region: ${reportData.studentMetrics?.region}
-
-CONTENT:
-${reportData.strategy}
-
---------------------------------------------------
-CONFIDENTIAL
-    `;
-    const blob = new Blob([content], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Report_${reportData.studentMetrics?.student_id || 'Student'}.txt`;
-    link.click();
+  const downloadReport = async (item) => {
+    const record = item?.studentMetrics ? item : {
+      studentMetrics: { ...studentA, student_id: selectedId },
+      prediction: resultA.success_prediction, probability: resultA.probability,
+      predictedAt: resultA.predictedAt, drivers: resultA.feature_importance,
+      strategy: intervention
+    };
+    try {
+      const { makeReport } = await import('./report');
+      const pdf = makeReport(record);
+      pdf.save('case-' + String(record.studentMetrics.student_id ?? 'sample').replace(/[^0-9a-z_-]/gi, '_') + '.pdf');
+    } catch {
+      setError('PDF export failed. Please try again.');
+    }
   };
 
   const commitIntervention = async () => {
@@ -249,12 +238,14 @@ CONFIDENTIAL
         prediction: resultA.success_prediction,
         probability: resultA.probability,
         strategy: intervention,
+        predictedAt: resultA.predictedAt,
+        drivers: resultA.feature_importance,
         timestamp: serverTimestamp(),
         status: 'Committed'
       });
       setView('history');
     } catch (err) {
-      console.error("Save Error:", err);
+      setError('Unable to save case. Check your connection and permissions.');
     } finally {
       setSaving(false);
     }
@@ -296,7 +287,10 @@ CONFIDENTIAL
     }
   };
 
-  if (view === 'home') return <HomeView setView={setView} />;
+  React.useEffect(() => {
+    if (view === 'home') goHome();
+  }, [view, goHome]);
+  if (view === 'home') return null;
   if (view === 'auth') return <AuthView handleAuth={handleAuth} isLogin={isLogin} setIsLogin={setIsLogin} authLoading={authLoading} authError={authError} setView={setView} />;
 
   return (
@@ -392,7 +386,7 @@ CONFIDENTIAL
                   {resultA ? (
                     <>
                       <ResultCard result={resultA} />
-                      <XAIChart result={resultA} />
+                      <React.Suspense fallback={<p>Loading chart…</p>}><XAIChart result={resultA} /></React.Suspense>
                       <div className="bg-slate-900 rounded-[40px] p-10 shadow-2xl relative overflow-hidden text-white">
                         <div className="flex justify-between items-center mb-8 relative z-10">
                             <h4 className="font-black uppercase text-xs tracking-[0.3em] text-blue-400 flex items-center gap-3"><Sparkles size={18} /> Advisor Protocol</h4>
@@ -439,12 +433,12 @@ CONFIDENTIAL
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     {interventions.map((item) => (
                         <div key={item.id} className="bg-white p-8 rounded-3xl border border-slate-100 hover:shadow-lg transition group cursor-pointer relative overflow-hidden" onClick={() => reloadFromLog(item)}>
-                            <div className="absolute top-0 right-0 p-4 flex gap-2">
-                                <button onClick={(e) => { e.stopPropagation(); downloadReport(item); }} className="opacity-0 group-hover:opacity-100 transition p-2 bg-slate-100 rounded-lg hover:bg-blue-50 hover:text-blue-600"><Download size={14}/></button>
+                            <div className="absolute bottom-1 right-0 p-4 flex gap-2">
+                                <button aria-label="Download case PDF" onClick={(e) => { e.stopPropagation(); downloadReport(item); }} className="transition p-2 bg-slate-100 rounded-lg hover:bg-blue-50 hover:text-blue-600"><Download size={14}/></button>
                                 <div className="p-2 opacity-0 group-hover:opacity-100 transition"><ExternalLink size={16} className="text-blue-500" /></div>
                             </div>
                             <div className="flex justify-between items-start mb-6">
-                                <span className={`text-[9px] font-black px-3 py-1 rounded-full text-white ${item.prediction === 'Pass' ? 'bg-emerald-500' : 'bg-rose-500'}`}>{item.prediction} Outcome</span>
+                                <span className={`text-[9px] font-black px-3 py-1 rounded-full text-white ${item.prediction === 'Pass' ? 'bg-emerald-500' : 'bg-rose-500'}`}>Predicted {item.prediction}</span>
                                 <span className="text-[9px] font-bold text-slate-300 uppercase">{item.timestamp?.toDate().toLocaleDateString()}</span>
                             </div>
                             <p className="text-xs italic leading-relaxed text-slate-600 border-l-4 border-blue-100 pl-4 mb-6 line-clamp-4">{item.strategy}</p>
@@ -463,20 +457,6 @@ CONFIDENTIAL
     </div>
   );
 };
-
-const HomeView = ({ setView }) => (
-  <div className="min-h-screen flex flex-col items-center justify-center bg-white p-6 text-center">
-    <div className="bg-blue-600 p-5 rounded-[2.5rem] text-white shadow-2xl mb-10 transform -rotate-6"><BrainCircuit size={60} /></div>
-    <h1 className="text-6xl md:text-8xl font-black tracking-tighter mb-8 text-slate-900 leading-tight">Student Risk <br/><span className="text-blue-600 underline decoration-blue-200 underline-offset-8 uppercase">Explained.</span></h1>
-    <details className="max-w-lg mb-8 text-left rounded-2xl bg-slate-50 p-5">
-      <summary className="cursor-pointer text-blue-700 font-bold">See a sample case without signing in</summary>
-      <p className="mt-4">Example from the OULAD dashboard · 281 clicks · 0% recorded assessment average</p>
-      <p className="my-3">The model flagged academic risk. A zero can also mean missing assessments. A tutor should check the record and offer a conversation before drawing conclusions.</p>
-      <p className="text-sm">Static example · Academic prototype · No email is sent.</p>
-    </details>
-    <button onClick={() => setView('auth')} className="bg-slate-900 hover:bg-slate-800 text-white px-12 py-6 rounded-3xl font-black text-xl shadow-2xl transition flex items-center gap-4">Access Faculty Portal <ArrowRight /></button>
-  </div>
-);
 
 const AuthView = ({ handleAuth, isLogin, setIsLogin, authLoading, authError, setView }) => (
   <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 p-6 text-center">
@@ -534,35 +514,4 @@ const ResultCard = ({ result }) => {
   );
 };
 
-const XAIChart = ({ result }) => {
-  const labelMap = { 'total_clicks': 'Activity', 'avg_score': 'Performance' };
-  const data = Object.entries(result.feature_importance).map(([name, value]) => ({
-    name: labelMap[name] || name.replaceAll('_', ' '),
-    value
-  })).sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, 5);
-
-  return (
-    <div className="bg-white p-10 rounded-[3rem] border border-slate-100 shadow-xl h-80 overflow-hidden relative">
-      <div className="flex justify-between items-center mb-10">
-        <h4 className="text-[11px] font-black uppercase text-slate-400 tracking-[0.3em] flex items-center gap-3"><Activity size={18} className="text-blue-500" /> Decision Drivers</h4>
-        <span className="text-[9px] font-bold text-slate-300 uppercase underline decoration-blue-100 decoration-4 italic">Green raises · Red lowers pass estimate</span>
-      </div>
-      <div className="h-[200px]">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} layout="vertical">
-            <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
-            <XAxis type="number" hide />
-            <YAxis dataKey="name" type="category" width={110} tick={{ fontSize: 9, fontWeight: 900, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-            <Tooltip />
-            <Bar dataKey="value" radius={[0, 8, 8, 0]} barSize={18}>
-              {data.map((entry, index) => <Cell key={index} fill={entry.value > 0 ? '#10b981' : '#f43f5e'} />)}
-            </Bar>
-            <ReferenceLine x={0} stroke="#94a3b8" />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
-    </div>
-  );
-};
-
-export default App;
+export default Portal;
