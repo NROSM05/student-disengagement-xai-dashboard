@@ -7,9 +7,30 @@ A tutor can select a record, examine a model’s estimate of passing and see whi
 
 Choose **Explore a sample case** without signing in. The recorded example shows how 281 clicks and a recorded assessment average of 0% contribute to a 2% estimated chance of passing. A tutor’s first step is to check whether assessment data is missing.
 
+![Analysis of record 30268 showing a 2% pass estimate, SHAP contributions and a suggested check-in](docs/screenshots/analysis.png)
+
+*Performance and activity made the largest downward contributions to this estimate. The suggested check-in asks the tutor to investigate missing scores.*
+
 ## Staff workflow
 
 The React and Vite portal lets an existing account holder select an OULAD record, run a random forest through FastAPI, inspect SHAP contributions and review a proposed intervention. Tutors can save a case in Firestore, download a PDF or draft an email. The hosted advisor uses rule-based templates.
+
+<details>
+<summary>View the classroom and a saved intervention</summary>
+
+### Finding a record
+
+The classroom lists activity and grades together. The third row is the record used in the public demo.
+
+![Classroom table with record 30268 showing 281 clicks and a recorded grade of 0%](docs/screenshots/classroom.png)
+
+### Reviewing a saved case
+
+The case log keeps the dated recommendation alongside the student ID and offers a PDF download.
+
+![Saved intervention for record 30268 with a rule-based briefing and download button](docs/screenshots/intervention.png)
+
+</details>
 
 ## Design and evaluation
 
@@ -48,4 +69,3 @@ React sends a Firebase ID token with each API request. FastAPI verifies it befor
 The advisor allows six requests per user and 60 overall per minute per server process. The portal has no public registration form. Firebase sign-in alone does not verify faculty status. Before enabling paid usage enforce shared quotas across workers, check Firebase access rules, restrict enrolment and review provider usage. Student IDs and region are omitted from the draft request. Firebase case logs are separate.
 
 Gemini is optional and disabled by default. To enable it, set `GEMINI_API_KEY` and `ENABLE_GEMINI=1` on the backend only. `GEMINI_MODEL` overrides the default model. Keep provider secrets out of browser builds. If generation fails, the advisor returns a labelled rule-based draft.
-
