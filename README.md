@@ -3,15 +3,19 @@
 A tutor can select a record, examine a model’s estimate of passing and see which inputs influenced the estimate. The dashboard offers a suggested check-in or an email draft for human review. It never sends email.
 
 **Kingston University London · Final-year project · 73%**
-[Original hosted dashboard](https://student-disengagement-xai-dashboard.vercel.app/) · [Open University Learning Analytics Dataset](https://analyse.kmi.open.ac.uk/open_dataset)
+[Try the interactive demo](https://student-disengagement-xai-dashboard.vercel.app/) · [Open University Learning Analytics Dataset](https://analyse.kmi.open.ac.uk/open_dataset)
 
-The hosted version may differ from this branch. This update defaults to rule-based drafts. Live Gemini generation requires a functioning Google project and explicit backend configuration.
+Choose **Explore a sample case** without signing in. The recorded example shows how 281 clicks and a recorded assessment average of 0% contribute to a 2% estimated chance of passing. A tutor’s first step is to check whether assessment data is missing.
+
+## Staff workflow
+
+The React and Vite portal lets an existing account holder select an OULAD record, run a random forest through FastAPI, inspect SHAP contributions and review a proposed intervention. Tutors can save a case in Firestore, download a PDF or draft an email. The hosted advisor uses rule-based templates.
 
 ## Design and evaluation
 
 I surveyed 12 students and 4 academic staff. Of the 12 students, 11 expressed scepticism about unexplained risk flags or said they would ignore them. I paired feature contributions with written suggestions so a tutor can investigate a flag before taking action.
 
-The original report recorded 74.2% accuracy for a 100-tree random forest on a random 80/20 split. This is a historical result for academic outcomes, not a validated early-warning score. Activity and assessment features aggregate by student across records. The same student may appear in both splits, and later activity may be included. Future evaluation should separate students and use a fixed prediction date, a baseline, recall, precision and calibration checks.
+The original report recorded 74.2% accuracy for a 100-tree random forest on a random 80/20 split. This historical result does not establish early-warning performance. Activity and assessment features aggregate by student across records. The same student may appear in both splits, and later activity may be included. Future evaluation should separate students and use a fixed prediction date, a baseline, recall, precision and calibration checks.
 
 ## How to read a result
 
@@ -21,24 +25,27 @@ The original report recorded 74.2% accuracy for a 100-tree random forest on a ra
 
 ## Run locally
 
-Use trusted model artifacts only. From the repository root, check for studentInfo.csv, studentAssessment.csv, studentVle.csv, student_model.pkl, model_columns.pkl and shap_explainer.pkl. Use the Python environment compatible with the saved model. Do not regenerate the artifacts just to run tests.
+Use trusted model artifacts only. From the repository root, check for studentInfo.csv, studentAssessment.csv, studentVle.csv, student_model.pkl, model_columns.pkl and shap_explainer.pkl. Use Python 3.13 and the pinned ML packages in requirements.txt to load the saved model. Do not regenerate the artifacts just to run tests.
 
     python -m pip install -r requirements.txt
     python -m unittest -v test_portfolio
     python -m uvicorn main:app --reload
 
-In another terminal, set REACT_APP_FIREBASE_API_KEY in fyp-frontend/.env for the existing Firebase web app. Use a Firebase test account. For a different Firebase project, update the web configuration and backend FIREBASE_PROJECT_ID together.
+In another terminal, set VITE_FIREBASE_API_KEY in fyp-frontend/.env for the existing Firebase web app. Use a Firebase test account. For a different Firebase project, update the web configuration and backend FIREBASE_PROJECT_ID together.
 
     cd fyp-frontend
     npm ci
-    npm start
+    npm test
+    npm run build
+    npm run dev
 
-Open http://localhost:3000. Explore the static example or sign in, select a student, run the model, get advice and draft an email. Check the source label before logging anything. The API defaults to http://127.0.0.1:8000 in development. Set REACT_APP_API_URL to a trusted API origin before building for deployment. Only send Firebase tokens to your own backend.
+Open http://localhost:3000. Explore the static example or sign in, select a student, run the model, get advice and draft an email. Check the source label before logging anything. The API defaults to http://127.0.0.1:8000 in development. Set VITE_API_URL to a trusted API origin before building for deployment. Only send Firebase tokens to your own backend.
 
 ## API and deployment
 
 React sends a Firebase ID token with each API request. FastAPI verifies it before GET /students, POST /predict and POST /generate-advice. Requests without a token should return 401. The advisor accepts total_clicks, avg_score, prediction, probability and mode (advice or email). Its response contains advice and source (fallback or gemini).
 
-The advisor allows six requests per user and 60 overall per minute per server process. User registration is open. This is not faculty role verification. Before enabling paid usage enforce shared quotas across workers, check Firebase access rules, restrict enrolment and review provider usage. Student IDs and region are omitted from the draft request. Firebase case logs are separate.
+The advisor allows six requests per user and 60 overall per minute per server process. The portal has no public registration form. Firebase sign-in alone does not verify faculty status. Before enabling paid usage enforce shared quotas across workers, check Firebase access rules, restrict enrolment and review provider usage. Student IDs and region are omitted from the draft request. Firebase case logs are separate.
 
-Keep Gemini disabled during suspension. After reinstatement, configure GEMINI_API_KEY and ENABLE_GEMINI=1 only in the backend. GEMINI_MODEL can override the model. Never use a React-prefixed Gemini key. Test both services together in staging before switching production. Rebuild frontend deployments and retire older previews containing revoked keys.
+Gemini is optional and disabled by default. To enable it, set `GEMINI_API_KEY` and `ENABLE_GEMINI=1` on the backend only. `GEMINI_MODEL` overrides the default model. Keep provider secrets out of browser builds. If generation fails, the advisor returns a labelled rule-based draft.
+
