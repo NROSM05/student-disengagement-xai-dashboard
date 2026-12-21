@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
 import { initializeApp } from 'firebase/app';
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
-import { getFirestore, doc, setDoc, collection, addDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
-import { Activity, BrainCircuit, Sparkles, Loader2, SlidersHorizontal, LogIn, UserPlus, LogOut, Save, History, Users, UserCircle, Download, Fingerprint, ArrowUpDown, ChevronUp, ChevronDown, Mail, AlertTriangle, ExternalLink, AlertCircle } from 'lucide-react';
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { getFirestore, collection, addDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { Activity, BrainCircuit, Sparkles, Loader2, SlidersHorizontal, LogIn, LogOut, Save, History, Users, UserCircle, Download, Fingerprint, ArrowUpDown, ChevronUp, ChevronDown, Mail, AlertTriangle, ExternalLink, AlertCircle } from 'lucide-react';
 
 const XAIChart = React.lazy(() => import('./Chart'));
 // --- FIREBASE CONFIG ---
@@ -37,7 +37,6 @@ api.interceptors.request.use(async config => {
 const Portal = ({ goHome }) => {
   const [view, setView] = useState('auth');
   const [user, setUser] = useState(null);
-  const [isLogin, setIsLogin] = useState(true);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState(null);
   
@@ -144,13 +143,7 @@ const Portal = ({ goHome }) => {
     const email = e.target.email.value;
     const password = e.target.password.value;
     try {
-      if (isLogin) await signInWithEmailAndPassword(auth, email, password);
-      else {
-        const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-        await setDoc(doc(db, 'staff_profiles', userCredential.user.uid), {
-          email, role: 'University Staff', lastLogin: new Date().toISOString()
-        });
-      }
+      await signInWithEmailAndPassword(auth, email, password);
     } catch (err) {
       setAuthError(err.message.replace('Firebase:', '').trim());
     } finally {
@@ -291,7 +284,7 @@ const Portal = ({ goHome }) => {
     if (view === 'home') goHome();
   }, [view, goHome]);
   if (view === 'home') return null;
-  if (view === 'auth') return <AuthView handleAuth={handleAuth} isLogin={isLogin} setIsLogin={setIsLogin} authLoading={authLoading} authError={authError} setView={setView} />;
+  if (view === 'auth') return <AuthView handleAuth={handleAuth} authLoading={authLoading} authError={authError} setView={setView} />;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans text-slate-900">
@@ -458,20 +451,20 @@ const Portal = ({ goHome }) => {
   );
 };
 
-const AuthView = ({ handleAuth, isLogin, setIsLogin, authLoading, authError, setView }) => (
+const AuthView = ({ handleAuth, authLoading, authError, setView }) => (
   <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 p-6 text-center">
     <button onClick={() => setView('home')} className="mb-10 text-[10px] font-black text-slate-400 uppercase tracking-widest hover:text-slate-800 transition">← Back Home</button>
     <form onSubmit={handleAuth} className="bg-white p-12 rounded-[3.5rem] shadow-2xl max-w-md w-full border border-slate-100">
-      <h2 className="text-3xl font-black mb-8 tracking-tighter text-slate-900 text-left">{isLogin ? "Staff Credentials" : "Initialize Account"}</h2>
+      <h2 className="text-3xl font-black mb-8 tracking-tighter text-slate-900 text-left">Staff sign-in</h2>
       <div className="space-y-6 text-left">
         <input name="email" type="email" placeholder="staff@kingston.ac.uk" className="w-full p-5 bg-slate-50 rounded-2xl ring-1 ring-slate-200 outline-none font-bold shadow-inner transition" required />
         <input name="password" type="password" placeholder="••••••••" className="w-full p-5 bg-slate-50 rounded-2xl ring-1 ring-slate-200 outline-none font-bold shadow-inner transition" required />
         {authError && <p className="text-center text-xs font-black text-rose-500 uppercase leading-relaxed">{authError}</p>}
-        <button className="w-full py-5 bg-blue-600 text-white rounded-2xl font-black text-lg shadow-xl hover:bg-blue-700 flex items-center justify-center gap-3">
-          {authLoading ? <Loader2 className="animate-spin" /> : (isLogin ? <LogIn /> : <UserPlus />)} {isLogin ? "SIGN IN" : "REGISTER"}
+        <button disabled={authLoading} className="w-full py-5 bg-blue-600 text-white rounded-2xl font-black text-lg shadow-xl hover:bg-blue-700 flex items-center justify-center gap-3">
+          {authLoading ? <Loader2 className="animate-spin" /> : <LogIn />} SIGN IN
         </button>
       </div>
-      <button type="button" onClick={() => setIsLogin(!isLogin)} className="w-full mt-10 text-[10px] font-black text-slate-400 uppercase tracking-widest hover:text-blue-600 transition">{isLogin ? "New Faculty Member? Create Account" : "Log In"}</button>
+      <p className="mt-6 text-sm text-slate-600">Access is limited to approved staff accounts.</p>
     </form>
   </div>
 );
