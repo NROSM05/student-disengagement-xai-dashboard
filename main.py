@@ -1,18 +1,23 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import joblib
 import pandas as pd
-import numpy as np
+from advisor import router, require_user
+from explanations import drivers
+from fastapi import Depends
 
 app = FastAPI()
+app.include_router(router)
 
 @app.get("/")
 def home():
     return {"status": "Intelligence Server is Online", "university": "Kingston"}
 
 origins = [
+    "https://student-disengagement-xai-dashboard-a5fkmaz8o-nrosm05s-projects.vercel.app",
     "http://localhost:3000",
+    "http://127.0.0.1:3000",
     "https://student-disengagement-xai-dashboard.vercel.app", 
 ]
 
@@ -59,33 +64,26 @@ class StudentData(BaseModel):
     region: str
     highest_education: str = "A Level" 
     age_band: str
-    total_clicks: int
-    avg_score: float 
+    total_clicks: int = Field(ge=0)
+    avg_score: float = Field(ge=0, le=100)
 
-@app.get("/students")
+@app.get("/students", dependencies=[Depends(require_user)])
 def get_students():
     """Returns students with their REAL clicks and scores."""
     if student_df.empty: return []
-    return student_df.head(50).to_dict(orient='records')
+    fields = ["id_student", *StudentData.model_fields]
+    return student_df[fields].drop_duplicates("id_student").head(50).to_dict(orient="records")
 
-@app.post("/predict")
+@app.post("/predict", dependencies=[Depends(require_user)])
 def predict_student(data: StudentData):
-    input_df = pd.DataFrame([data.dict()])
-    encoded_input = pd.get_dummies(input_df)
-    full_input = pd.DataFrame(columns=model_columns).fillna(0)
-    for col in encoded_input.columns:
-        if col in full_input.columns:
-            full_input[col] = encoded_input[col]
-
-    prediction = int(model.predict(full_input)[0])
-    probability = float(model.predict_proba(full_input)[0][1])
-    shap_vals = explainer.shap_values(full_input)
-    display_shap = shap_vals[1].flatten().tolist() if isinstance(shap_vals, list) else shap_vals.flatten().tolist()
-
+    row = pd.DataFrame([data.model_dump()])
+    encoded = pd.get_dummies(row, dtype=int).reindex(columns=model_columns, fill_value=0)
+    pass_index = list(model.classes_).index(1)
+    probability = float(model.predict_proba(encoded)[0, pass_index])
     return {
-        "success_prediction": "Pass" if prediction == 1 else "Fail",
-        "probability": round(probability, 2),
-        "feature_importance": dict(zip(model_columns, display_shap))
+        "success_prediction": "Pass" if model.predict(encoded)[0] == 1 else "Fail",
+        "probability": probability,
+        "feature_importance": drivers(explainer.shap_values(encoded), model_columns, pass_index),
     }
 
 if __name__ == "__main__":
