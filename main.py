@@ -15,6 +15,7 @@ def home():
     return {"status": "Intelligence Server is Online", "university": "Kingston"}
 
 origins = [
+    "https://student-disengagement-xai-dashboard-a5fkmaz8o-nrosm05s-projects.vercel.app",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
     "https://student-disengagement-xai-dashboard.vercel.app", 
