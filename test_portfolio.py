@@ -107,3 +107,28 @@ class PortfolioTests(unittest.TestCase):
             self.assertEqual(drivers(values, columns, 1), {"region": -2, "avg_score": 4})
         with self.assertRaises(ValueError):
             drivers(passing, columns[:2], 1)
+
+    def test_early_contract(self):
+        url = "/early-advice"
+        payload = dict(day=60, topic="planning", mode="email")
+        headers = {"Authorization": "Bearer fake"}
+        self.assertEqual(self.client.post(url, json=payload).status_code, 401)
+        for extra in [dict(day=45), dict(student_id=1), dict(topic="custom prompt")]:
+            self.assertEqual(self.client.post(url, headers=headers, json={**payload, **extra}).status_code, 422)
+        result = self.client.post(url, headers=headers, json=payload).json()
+        self.assertEqual(result["source"], "fallback")
+        self.assertIn("progress review", result["advice"])
+        self.assertIn("deadline", result["advice"])
+
+    def test_early_provider(self):
+        headers = {"Authorization": "Bearer fake"}
+        payload = dict(day=90, topic="routine", mode="advice")
+        with patch.dict(os.environ, ENABLE_GEMINI="1"), patch.object(advisor, "generate") as gen:
+            gen.return_value = "Ask about offline reading."
+            response = self.client.post("/early-advice", headers=headers, json=payload).json()
+            self.assertEqual(response["source"], "gemini")
+            self.assertIn("mid-module", advisor.focus(gen.call_args.args[0])[0])
+            gen.return_value = "You will fail."
+            response = self.client.post("/early-advice", headers=headers, json=payload).json()
+            self.assertEqual(response["source"], "fallback")
+            self.assertIn("offline work", response["advice"])

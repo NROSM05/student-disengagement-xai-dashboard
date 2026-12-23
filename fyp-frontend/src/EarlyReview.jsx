@@ -32,7 +32,7 @@ function Drivers({row}) {
   </section>;
 }
 
-export default function EarlyReview({id,choose}) {
+export default function EarlyReview({id,choose,api}) {
   const [day,setDay]=useState('60');
   const [grades,setGrades]=useState(false);
   if (!Object.hasOwn(records,id)) return <div className={card}>
@@ -68,7 +68,7 @@ export default function EarlyReview({id,choose}) {
           }).map(([k,v])=><div key={k} className="flex justify-between gap-2"><dt className="text-slate-600">{k}</dt><dd className="text-right font-bold">{v}</dd></div>)}
         </dl>
       </div>}
-      <p className="mt-6 text-xs leading-5 text-slate-500">Saved research snapshots include training records. Withdrawals count as non-passes. Advice and reports use the Full Module tab only.</p>
+      <p className="mt-6 text-xs leading-5 text-slate-500">Saved research snapshots include training records. Withdrawals count as non-passes. Case logs and PDF reports use Full Module only.</p>
     </aside>
     <div className="space-y-6" aria-live="polite">
       {row ? <>
@@ -79,7 +79,69 @@ export default function EarlyReview({id,choose}) {
           <p className="mt-4 text-sm text-slate-300">{grades?'Simulated marking delay':'Activity and submissions only'} · {percent(1-row.estimated_pass)} estimated risk of failure or withdrawal</p>
         </section>
         <Drivers row={row}/>
+        <EarlyAdvisor key={[id,day,grades].join("-")} api={api} day={Number(day)} row={row} grades={grades}/>
       </> : <p className={card}>No eligible enrolment at this stage. Try an earlier review or another student.</p>}
     </div>
   </div>;
+}
+
+function supportTopic(row, grades) {
+  if (!row.clicks) return 'access';
+  if (row.submitted < row.due) return 'submission';
+  if (row.recent < row.prior) return 'routine';
+  if (row.late) return 'planning';
+  if (grades && row.graded > 0) return 'feedback';
+  return 'goal';
+}
+
+const topics = {
+  access:'Resource access', submission:'Submission check', routine:'Study routine',
+  planning:'Deadline planning', feedback:'Using feedback', goal:'Next study goal'
+};
+
+function EarlyAdvisor({api, day, row, grades}) {
+  const [pending,setPending] = useState('');
+  const [draft,setDraft] = useState(null);
+  const [error,setError] = useState('');
+  const topic = supportTopic(row, grades);
+
+  async function request(mode) {
+    setPending(mode);
+    setDraft(null);
+    setError('');
+    try {
+      const {data} = await api.post('/early-advice', {day,topic,mode});
+      if (!data?.advice || !['gemini','fallback'].includes(data.source)) throw new Error();
+      setDraft({...data,mode});
+    } catch (err) {
+      const status = err.response?.status;
+      setError(status===429 ? 'Please wait a minute before requesting another draft.' :
+        status===401 ? 'Please sign in again.' : 'The advisor is unavailable. Please try again.');
+    } finally {
+      setPending('');
+    }
+  }
+
+  return <section className="rounded-3xl bg-slate-900 p-7 text-white">
+    <h3 className="text-xl font-black">Tutor support · Day {day}</h3>
+    <p className="mt-2 text-sm text-blue-200">{topics[topic]} · {grades?'Simulated marking delay':'No marks used'}</p>
+    <p className="my-4 text-sm leading-6 text-slate-300">The advisor receives only the review stage, topic and request type. Review drafts before use. No email is sent.</p>
+    <div className="flex flex-wrap gap-3">
+      {['advice','email'].map(mode=><button key={mode} disabled={!!pending}
+        onClick={()=>request(mode)}
+        className={'rounded-xl px-5 py-3 text-sm font-bold disabled:opacity-60 '+(mode==='advice'?'bg-blue-600 hover:bg-blue-700':'bg-slate-700 hover:bg-slate-600')}>
+        {pending===mode?'Preparing…':mode==='advice'?'Get advice':'Draft email'}
+      </button>)}
+    </div>
+    {error && <p role="alert" className="mt-4 text-rose-200">{error}</p>}
+    {draft && <div className="mt-5 rounded-2xl bg-slate-800 p-5 text-sm leading-6">
+      <h4 className="font-bold text-blue-200">{draft.mode==='email'?'Email draft':'Tutor briefing'} · {draft.source==='gemini'?'Gemini-assisted':'Rule-based template'}</h4>
+      {draft.source==='fallback' && <p className="text-xs text-slate-300">Gemini was disabled, unavailable or returned an unsuitable response.</p>}
+      {draft.mode==='advice' && <p className="mt-3">Day {day} snapshot · {row.recent} clicks in the latest fortnight compared with {row.prior} in the previous fortnight.
+        {' '}{row.submitted} of {row.due} due submitted, {row.late} late.
+        {grades && row.graded>0 && ' Simulated marking schedule gives a '+row.score+'% average.'}
+        {' '}Check for extensions and offline study before drawing conclusions.</p>}
+      <p className="mt-3 whitespace-pre-line">{draft.advice}</p>
+    </div>}
+  </section>;
 }
