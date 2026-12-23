@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from pathlib import Path
 import joblib
 import pandas as pd
 from advisor import router, require_user
@@ -34,30 +35,10 @@ model = joblib.load('student_model.pkl')
 model_columns = joblib.load('model_columns.pkl')
 explainer = joblib.load('shap_explainer.pkl')
 
-# --- ENHANCED DATASET LOADING ---
-# We now load and merge the data so the "Classroom" has real clicks and scores
-try:
-    info = pd.read_csv('studentInfo.csv')
-    vle = pd.read_csv('studentVle.csv')
-    assess = pd.read_csv('studentAssessment.csv')
-
-    # Calculate total clicks
-    clicks = vle.groupby('id_student')['sum_click'].sum().reset_index()
-    clicks.columns = ['id_student', 'total_clicks']
-
-    # Calculate average scores
-    assess['score'] = pd.to_numeric(assess['score'], errors='coerce')
-    scores = assess.groupby('id_student')['score'].mean().reset_index()
-    scores.columns = ['id_student', 'avg_score']
-
-    # Merge demographics with activity data
-    student_df = pd.merge(info, clicks, on='id_student', how='left')
-    student_df = pd.merge(student_df, scores, on='id_student', how='left')
-    student_df = student_df.fillna({'total_clicks': 0, 'avg_score': 0})
-    
-except Exception as e:
-    print(f"Data loading error: {e}")
-    student_df = pd.DataFrame()
+# Precomputed full-presentation metrics. Only the 50 displayed records are needed.
+student_df = pd.read_csv(Path(__file__).with_name("classroom.csv"))
+if len(student_df) != 50 or not student_df.id_student.is_unique:
+    raise ValueError("Expected 50 unique classroom records")
 
 class StudentData(BaseModel):
     gender: str
@@ -69,10 +50,9 @@ class StudentData(BaseModel):
 
 @app.get("/students", dependencies=[Depends(require_user)])
 def get_students():
-    """Returns students with their REAL clicks and scores."""
-    if student_df.empty: return []
     fields = ["id_student", *StudentData.model_fields]
-    return student_df[fields].drop_duplicates("id_student").head(50).to_dict(orient="records")
+    rows = student_df[fields].astype(object)
+    return rows.where(rows.notna(), None).to_dict(orient="records")
 
 @app.post("/predict", dependencies=[Depends(require_user)])
 def predict_student(data: StudentData):

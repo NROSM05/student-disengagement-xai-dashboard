@@ -64,7 +64,8 @@ const Portal = ({ goHome }) => {
   const cohortAverages = useMemo(() => {
     if (cohort.length === 0) return { clicks: 0, score: 0 };
     const clicks = cohort.reduce((acc, s) => acc + (s.total_clicks || 0), 0) / cohort.length;
-    const score = cohort.reduce((acc, s) => acc + (s.avg_score || 0), 0) / cohort.length;
+    const marked = cohort.filter(s => s.avg_score != null);
+    const score = marked.reduce((acc, s) => acc + s.avg_score, 0) / (marked.length || 1);
     return { clicks, score };
   }, [cohort]);
 
@@ -265,7 +266,8 @@ const Portal = ({ goHome }) => {
       highest_education: s.highest_education || 'A Level',
       age_band: s.age_band || '0-35',
       total_clicks: s.total_clicks || 0,
-      avg_score: s.avg_score || 0
+      avg_score: s.avg_score ?? 0,
+      missingMark: s.avg_score == null
     });
     setResultA(null);
     setIntervention(null);
@@ -328,7 +330,7 @@ const Portal = ({ goHome }) => {
                 <div className="flex justify-between items-end">
                   <div>
                     <h2 className="text-3xl font-black tracking-tighter text-slate-900 leading-none mb-2">OULAD Records</h2>
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Displayed cohort • Avg Score: {Math.round(cohortAverages.score)}%</p>
+                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Historical cohort · Full module · Mean of recorded grades: {Math.round(cohortAverages.score)}%</p>
                   </div>
                   <button onClick={() => setFilterRiskOnly(!filterRiskOnly)} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-black uppercase transition shadow-sm border ${filterRiskOnly ? 'bg-rose-500 text-white border-rose-600' : 'bg-white text-slate-400 border-slate-200'}`}><AlertTriangle size={14}/> {filterRiskOnly ? 'Show All' : 'Low score or activity'}</button>
                 </div>
@@ -350,7 +352,7 @@ const Portal = ({ goHome }) => {
                           <tr key={s.id_student} className="hover:bg-slate-50/50 transition cursor-pointer" onClick={() => loadStudentFromCohort(s)}>
                             <td className="px-8 py-6 font-black text-sm">{s.id_student}</td>
                             <td className="px-8 py-6 font-black text-xs text-blue-600">{s.total_clicks} Clicks</td>
-                            <td className="px-8 py-6 font-black text-xs">{Math.round(s.avg_score)}%</td>
+                            <td className="px-8 py-6 font-black text-xs">{s.avg_score == null ? 'No mark' : Math.round(s.avg_score) + '%'}</td>
                             <td className="px-8 py-6 text-right"><button className="text-blue-600 font-black text-[10px] uppercase hover:underline">Select</button></td>
                           </tr>
                         ))}
@@ -371,6 +373,8 @@ const Portal = ({ goHome }) => {
                         </div>
                     )}
                     <h2 className="text-sm font-black mb-8 uppercase tracking-widest flex items-center gap-3 text-slate-400"><SlidersHorizontal size={16} /> Parameters</h2>
+                    <p className="mb-3 text-sm text-slate-600">Full-module simulation. This model groups withdrawals with failures.</p>
+                    {studentA.missingMark && <p className="mb-3 text-sm text-amber-800">No recorded grade. The model uses zero as a placeholder unless you enter a hypothetical score.</p>}
                     <StudentForm data={studentA} setData={next => { resetAnalysis(); setStudentA(next); }} />
                     <button onClick={handleAnalyze} className="w-full mt-10 py-5 bg-blue-600 text-white rounded-2xl font-black shadow-xl hover:bg-blue-700 transition active:scale-95 flex items-center justify-center gap-3" disabled={loading}>
                       {loading ? <Loader2 className="animate-spin" /> : <Activity size={20} />} RUN AI MODEL
