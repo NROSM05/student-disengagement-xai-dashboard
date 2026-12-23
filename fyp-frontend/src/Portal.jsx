@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { draftLines } from './draftLines';
 import axios from 'axios';
 import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
@@ -189,7 +190,9 @@ const Portal = ({ goHome }) => {
         mode
       });
       if (version.current !== request) return;
-      const source = data.source === 'gemini' ? 'Gemini' : 'Rule-based template';
+      const source = data.source === 'gemini'
+        ? (mode === 'email' ? 'Gemini-assisted' : 'Gemini recommendation')
+        : 'Rule-based template';
       const title = mode === 'email' ? 'Email draft – review before use' : 'Advisor briefing';
       setIntervention(title + ' · ' + source + '\n\n' + data.advice);
     } catch (err) {
@@ -397,7 +400,11 @@ const Portal = ({ goHome }) => {
                             <div className="py-20 flex flex-col items-center gap-6 text-blue-400 font-bold"><Loader2 className="animate-spin" size={40}/><p className="text-[10px] uppercase tracking-widest">Synthesizing Advice...</p></div>
                         ) : intervention ? (
                             <div className="animate-in fade-in duration-700">
-                                <div className="bg-white/5 p-8 rounded-3xl text-sm italic border border-white/10 mb-8 whitespace-pre-line leading-relaxed">{intervention}</div>
+                                <div className="bg-white/5 p-8 rounded-3xl text-sm border border-white/10 mb-8 leading-relaxed space-y-3 break-words">
+                                    {draftLines(intervention).map(({text, heading}, i) => !text ? null : heading
+                                      ? <h4 key={i} className="text-blue-300 font-bold pt-2">{text}</h4>
+                                      : <p key={i} className={i === 0 ? 'text-blue-200 font-semibold' : 'text-slate-100'}>{text}</p>)}
+                                </div>
                                 <div className="grid grid-cols-2 gap-4">
                                     <button onClick={commitIntervention} disabled={saving} className="py-4 rounded-2xl font-black text-xs tracking-widest bg-blue-600 hover:bg-blue-500 shadow-xl flex items-center justify-center gap-3 transition active:scale-95">
                                         {saving ? <Loader2 className="animate-spin" size={16}/> : <Save size={16}/>} LOG CASE

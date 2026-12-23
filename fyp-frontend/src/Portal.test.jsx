@@ -8,7 +8,7 @@ const api = vi.hoisted(() => ({
   get:vi.fn(async()=>({data:[{id_student:30268,total_clicks:281,avg_score:0}]})),
   post:vi.fn(async path=>({data:path==='/predict' ?
     {success_prediction:'Fail',probability:0.02,feature_importance:{avg_score:-0.3}} :
-    {source:'fallback', advice:'Offer support.'}}))
+    {source:'fallback', advice:'**Analysis:**\nCheck records.\n**Recommendation:** Offer support.'}}))
 }));
 vi.mock('axios',()=>({default:{create:()=>api}}));
 vi.mock('firebase/app',()=>({initializeApp:()=>({})}));
@@ -25,6 +25,9 @@ it('requests an explanation and a draft without sending identifiers to the advis
   expect(await screen.findByText('2%')).toBeVisible();
   fireEvent.click(screen.getByText('GET ADVICE'));
   expect(await screen.findByText(/Rule-based template/)).toBeVisible();
+  expect(screen.getByRole('heading',{name:'Analysis'})).toBeVisible();
+  expect(screen.getByRole('heading',{name:'Recommendation'})).toBeVisible();
+  expect(screen.getByText('Offer support.')).toBeVisible();
   fireEvent.click(screen.getByText(/draft email/i));
   expect(await screen.findByText(/Email draft/)).toBeVisible();
   expect(api.post).toHaveBeenLastCalledWith('/generate-advice',{

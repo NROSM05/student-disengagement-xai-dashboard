@@ -42,16 +42,56 @@ class PortfolioTests(unittest.TestCase):
         self.assertIn("95.0%", self.post(prediction="Pass", probability=.95).json()["advice"])
         self.assertIn("Subject:", self.post(mode="email").json()["advice"])
 
+    def test_email_context(self):
+        drafts = [self.post(mode="email", **values).json() for values in (
+            {"total_clicks": 0}, {}, {"avg_score": 35},
+            {"avg_score": 80, "prediction": "Pass", "probability": .91})]
+        self.assertEqual(len({d["advice"] for d in drafts}), 4)
+        for draft in drafts:
+            self.assertEqual(draft["fallback_reason"], "disabled")
+            self.assertNotIn("%", draft["advice"])
+
+    def test_missing_key(self):
+        with patch.dict(os.environ, ENABLE_GEMINI="1", GEMINI_API_KEY=""):
+            self.assertEqual(self.post().json()["fallback_reason"], "missing_key")
+
+    def test_provider_status(self):
+        os.environ["ENABLE_GEMINI"] = "1"
+        error = httpx.HTTPStatusError("private", request=httpx.Request("POST", "https://example.org"),
+                                      response=httpx.Response(403))
+        with patch.object(advisor, "generate", side_effect=error):
+            result = self.post().json()
+            self.assertEqual(result["fallback_reason"], "provider_http_403")
+            self.assertNotIn("private", str(result))
+
     def test_provider_error(self):
         os.environ["ENABLE_GEMINI"] = "1"
         with patch.object(advisor, "generate", side_effect=httpx.ReadTimeout("timeout")):
-            self.assertEqual(self.post().json()["source"], "fallback")
+            self.assertEqual(self.post().json()["fallback_reason"], "timeout")
 
     def test_provider_response(self):
         os.environ["ENABLE_GEMINI"] = "1"
         with patch.object(advisor, "generate", return_value="Example") as generate:
-            self.assertEqual(self.post().json(), {"source": "gemini", "advice": "Example"})
+            result = self.post().json()
+            self.assertEqual(result["source"], "gemini")
+            self.assertIn("Recommendation:\nExample", result["advice"])
             generate.assert_awaited_once()
+
+    def test_reject_unsafe_drafts(self):
+        os.environ["ENABLE_GEMINI"] = "1"
+        for body in ("Hi team", "Clicks: 281", "Assessment average: 0%", "Lack of proficiency"):
+            with patch.object(advisor, "generate", return_value=body):
+                self.assertEqual(self.post(mode="email").json()["source"], "fallback")
+
+    def test_student_email_and_uncertain_record(self):
+        os.environ["ENABLE_GEMINI"] = "1"
+        with patch.object(advisor, "generate", return_value="What would help you prepare?"):
+            email = self.post(mode="email").json()
+            self.assertEqual(email["source"], "gemini")
+            self.assertIn("Hello,", email["advice"])
+            self.assertTrue(email["advice"].endswith("Your tutor"))
+            self.assertNotIn("281", email["advice"])
+            self.assertIn("missing or unmarked", self.post().json()["advice"])
 
     def test_limit(self):
         for _ in range(6):

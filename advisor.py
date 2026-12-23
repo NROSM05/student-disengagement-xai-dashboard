@@ -1,4 +1,4 @@
-"""Authenticated advisor API. Only aggregate activity and score reach Gemini."""
+"""Authenticated advisor API. Only a support topic and writing instructions reach Gemini."""
 import os
 import time
 from collections import deque
@@ -68,30 +68,69 @@ class GeminiRequest(BaseModel):
 class Draft(BaseModel):
     source: Literal["gemini", "fallback"]
     advice: str
+    fallback_reason: str | None = None
+
+
+def focus(data):
+    if data.total_clicks == 0:
+        return ("accessing module resources",
+                "Have you been able to open the module materials? I can help you find the right resources.",
+                "Check that the activity record is complete. Ask whether the student can access the materials and offer a walkthrough.")
+    if data.avg_score == 0:
+        return ("checking submission requirements",
+                "Would it help to go over the assessment instructions or check a submission together?",
+                "Review submission and marking records before interpreting the average. Offer to clarify the assessment instructions.")
+    if data.prediction == "Fail":
+        return ("reviewing a worked example",
+                "Which topic would you like to revisit? We could work through an example together.",
+                "Ask the student to choose one topic to revisit. Work through an example and agree on a follow-up.")
+    return ("planning the next study goal",
+            "What would you like to focus on next? I can help you choose a useful practice activity.",
+            "Ask what is working well and help the student choose a goal for the next study session.")
+
+
+def compose(data, body):
+    if data.mode == "email":
+        topic = focus(data)[0]
+        return (f"Subject: Support with {topic}\n\nHello,\n\n{body}\n\n"
+                "Would you like to meet briefly this week? Please suggest a time that suits you.\n\n"
+                "Best wishes,\nYour tutor")
+    score = ("The recorded average is 0%. Check for missing or unmarked work before drawing conclusions."
+             if data.avg_score == 0 else f"The recorded assessment average is {data.avg_score:g}%.")
+    return (f"Analysis:\nEstimated pass probability: {data.probability:.1%}. "
+            f"This estimate is uncertain. {score} The platform recorded {data.total_clicks:,} clicks. "
+            "Activity counts alone cannot establish understanding.\n\n"
+            f"Recommendation:\n{body}")
 
 
 def fallback(data):
-    if data.mode == "email":
-        return ("Subject: Checking in on your studies\n\nHello,\n\n"
-                "How are you finding the module? If anything is getting in the way, "
-                "we can arrange a short meeting to discuss support and next steps. "
-                "Would you like to suggest a convenient time?\n\nBest wishes,\nYour tutor")
-    action = ("Offer a check-in to discuss any barriers and available support."
-              if data.prediction == "Fail" else "Ask about progress and offer support if needed.")
-    return (f"ANALYSIS: Estimated pass probability {data.probability:.1%}. "
-            "This estimate is uncertain. Check for missing assessments.\n\n"
-            f"RECOMMENDATION: {action}")
+    return compose(data, focus(data)[1 if data.mode == "email" else 2])
+
+
+def checked_body(text):
+    import re
+    text = text.strip()
+    if not text or len(text.split()) > 85 or re.search(
+        r"[\d%*#<>\[\]_]|\b(?:clicks?|scores?|marks?|grades?|average|percent|zero|probability|"
+        r"risk|prediction|pass|fail|proficiency|disengaged|struggling|urgent|team|everyone|"
+        r"subject|regards|hello|hi|dear|recommendation|analysis)\b|best wishes|your tutor",
+        text, re.I
+    ):
+        raise ValueError("Draft requires review")
+    return " ".join(text.split())
 
 
 async def generate(data, key):
-    task = ("Draft a supportive check-in email with a subject. Omit grades, "
-            "risk scores, predictions and names. Invite a meeting."
+    task = ("Write the body of a warm email from a tutor to ONE student. Address them as you. "
+            "Ask one open question and offer specific help. Omit subject, greeting, meeting invitation "
+            "and sign-off because the app supplies them."
             if data.mode == "email" else
-            f"Write an ANALYSIS and RECOMMENDATION for a tutor. "
-            f"Estimated pass probability {data.probability:.1%}. Treat it as uncertain.")
-    prompt = (f"{task} Use under 150 words. Avoid assumptions about causes. "
-              f"Clicks: {data.total_clicks}. Assessment average: {data.avg_score}%. "
-              "A zero may mean missing data.")
+            "Suggest a practical next step for a tutor and include a question to ask the student. "
+            "Write in the imperative. The app supplies the analysis separately.")
+    prompt = (f"{task} Focus on {focus(data)[0]}. Write two short sentences under sixty words. "
+              "Plain text only. No headings, placeholders, names, numbers, metrics or academic outcomes. "
+              "Do not describe the student's ability, motivation, behaviour or circumstances. "
+              "Offer options without assuming a problem.")
     model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     async with httpx.AsyncClient(timeout=20) as client:
         response = await client.post(
@@ -110,12 +149,22 @@ async def generate(data, key):
         return text
 
 
-@router.post("/generate-advice", dependencies=[Depends(allow_request)])
+@router.post("/generate-advice", response_model_exclude_none=True, dependencies=[Depends(allow_request)])
 async def advisor_endpoint(data: GeminiRequest) -> Draft:
     key = os.getenv("GEMINI_API_KEY")
-    if key and os.getenv("ENABLE_GEMINI") == "1":
+    if os.getenv("ENABLE_GEMINI") != "1":
+        reason = "disabled"
+    elif not (key or "").strip():
+        reason = "missing_key"
+    else:
         try:
-            return Draft(source="gemini", advice=await generate(data, key))
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-            pass
-    return Draft(source="fallback", advice=fallback(data))
+            return Draft(source="gemini", advice=compose(data, checked_body(await generate(data, key))))
+        except httpx.HTTPStatusError as exc:
+            reason = f"provider_http_{exc.response.status_code}"
+        except httpx.TimeoutException:
+            reason = "timeout"
+        except httpx.HTTPError:
+            reason = "connection_error"
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            reason = "invalid_response"
+    return Draft(source="fallback", fallback_reason=reason, advice=fallback(data))

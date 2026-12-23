@@ -1,3 +1,4 @@
+import { draftLines } from './draftLines';
 import { jsPDF } from 'jspdf';
 
 export function makeReport(record) {
@@ -48,8 +49,9 @@ export function makeReport(record) {
   }
   if(rows.length) line('Signed SHAP values in percentage points (pp). Associations do not imply causation.');
   y+=16;room(45);line('Tutor notes',true);
-  for (const para of String(record.strategy || '').split('\n')) {
-    if(para.trim()) line(para); else y+=8;
+  for (const {text, heading} of draftLines(record.strategy)) {
+    if (heading) room(44);
+    if (text) line(text, Boolean(heading)); else y+=8;
   }
   return doc;
 }
