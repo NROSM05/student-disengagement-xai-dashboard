@@ -1,3 +1,4 @@
+import EarlyReview from './EarlyReview';
 import React, { useState, useEffect, useMemo } from 'react';
 import { draftLines } from './draftLines';
 import axios from 'axios';
@@ -44,6 +45,7 @@ const Portal = ({ goHome }) => {
   // Data State
   const [cohort, setCohort] = useState([]);
   const [cohortLoading, setCohortLoading] = useState(false);
+  const [mode, setMode] = useState("early");
   const [selectedId, setSelectedId] = useState(null);
   const [sortConfig, setSortConfig] = useState({ key: 'id_student', direction: 'asc' });
   const [filterRiskOnly, setFilterRiskOnly] = useState(false);
@@ -250,6 +252,7 @@ const Portal = ({ goHome }) => {
 
   const reloadFromLog = (log) => {
     resetAnalysis();
+    setMode("full");
     setSelectedId(log.studentMetrics?.student_id || 'Historical Case');
     setStudentA(log.studentMetrics);
     setResultA(null);
@@ -259,6 +262,7 @@ const Portal = ({ goHome }) => {
 
   const loadStudentFromCohort = (s) => {
     resetAnalysis();
+    setMode("early");
     setSelectedId(s.id_student);
     setStudentA({ 
       gender: s.gender || 'M',
@@ -364,6 +368,29 @@ const Portal = ({ goHome }) => {
             )}
 
             {view === 'dashboard' && (
+              <section>
+                <div role="tablist" aria-label="Analysis model" className="mb-7 inline-flex rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm">
+                  {['early','full'].map(key => (
+                    <button key={key} role="tab" id={key+'-tab'} aria-controls={key+'-panel'}
+                      aria-selected={mode===key} tabIndex={mode===key ? 0 : -1}
+                      onClick={()=>setMode(key)}
+                      onKeyDown={event=>{
+                        if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+                        event.preventDefault();
+                        const next = event.key==='Home' ? 'early' : event.key==='End' ? 'full' : key==='full' ? 'early' : 'full';
+                        setMode(next);
+                        document.getElementById(next+'-tab').focus();
+                      }}
+                      className={'rounded-xl px-4 py-3 text-sm font-bold '+(mode===key ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-50')}>
+                      {key==='early' ? 'Early Warning' : 'Full Module'}
+                    </button>
+                  ))}
+                </div>
+                <div role="tabpanel" id="early-panel" aria-labelledby="early-tab" hidden={mode!=='early'}>
+                  <EarlyReview key={selectedId} id={selectedId} choose={()=>setView('cohort')} />
+                </div>
+                <div role="tabpanel" id="full-panel" aria-labelledby="full-tab" hidden={mode!=='full'}>
+                {mode==='full' && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
                 <div className="lg:col-span-4 space-y-6">
                   <div className="bg-white p-8 rounded-[32px] shadow-xl border border-slate-100 relative">
@@ -429,6 +456,9 @@ const Portal = ({ goHome }) => {
                   )}
                 </div>
               </div>
+                )}
+                </div>
+              </section>
             )}
 
             {view === 'history' && (
