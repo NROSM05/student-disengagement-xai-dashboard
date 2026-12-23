@@ -387,7 +387,7 @@ const Portal = ({ goHome }) => {
                   ))}
                 </div>
                 <div role="tabpanel" id="early-panel" aria-labelledby="early-tab" hidden={mode!=='early'}>
-                  <EarlyReview key={selectedId} id={selectedId} choose={()=>setView('cohort')} />
+                  <EarlyReview api={api} key={selectedId} id={selectedId} choose={()=>setView('cohort')} />
                 </div>
                 <div role="tabpanel" id="full-panel" aria-labelledby="full-tab" hidden={mode!=='full'}>
                 {mode==='full' && (

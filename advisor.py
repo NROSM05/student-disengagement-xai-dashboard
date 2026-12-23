@@ -71,7 +71,53 @@ class Draft(BaseModel):
     fallback_reason: str | None = None
 
 
+class EarlyRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    day: Literal[30, 60, 90]
+    topic: Literal["access", "submission", "planning", "routine", "feedback", "goal"]
+    mode: Literal["advice", "email"]
+
+
+STAGES = {30: "early in the module", 60: "at the progress review", 90: "at the mid-module review"}
+SUPPORT = {
+    "access": ("finding module resources",
+               "Can you access the module materials? I can walk you through the course page.",
+               "Check whether the student can access the course page. Offer a walkthrough."),
+    "submission": ("checking a submission",
+                   "How did you find the submission process? I can help check the upload or clarify the instructions.",
+                   "Check submission records and any extensions before contacting the student. Offer help with the upload."),
+    "planning": ("planning the next deadline",
+                 "What would make the next deadline easier to manage? We could break the task into smaller steps together.",
+                 "Ask how the last deadline went. Offer to agree a draft date before the next deadline."),
+    "routine": ("planning a study routine",
+                "How is your study routine working for you? We could pick a short activity that fits your week.",
+                "Ask how the student is studying, including offline work. Agree on a manageable next activity."),
+    "feedback": ("using assessment feedback",
+                 "What would you like to practise next? We could review a worked example together.",
+                 "Confirm that feedback is available. Offer to work through one example chosen by the student."),
+    "goal": ("choosing a study goal",
+             "Which topic would you like to explore next? I can suggest a practice activity.",
+             "Invite the student to choose a topic and agree on a small goal for the next session."),
+}
+
+
+def early_body(data, body):
+    if data.mode == "advice":
+        return f"Recommendation:\n{body}"
+    return (f"Subject: Support with {SUPPORT[data.topic][0]}\n\nHello,\n\n"
+            f"I wanted to check in {STAGES[data.day]}. {body}\n\n"
+            "Would you like to arrange a short chat this week?\n\nBest wishes,\nYour tutor")
+
+
+@router.post("/early-advice", response_model_exclude_none=True, dependencies=[Depends(allow_request)])
+async def early_endpoint(data: EarlyRequest) -> Draft:
+    return await make_draft(data)
+
+
 def focus(data):
+    if isinstance(data, EarlyRequest):
+        topic, email, advice = SUPPORT[data.topic]
+        return f"{topic} {STAGES[data.day]}", email, advice
     if data.total_clicks == 0:
         return ("accessing module resources",
                 "Have you been able to open the module materials? I can help you find the right resources.",
@@ -90,6 +136,8 @@ def focus(data):
 
 
 def compose(data, body):
+    if isinstance(data, EarlyRequest):
+        return early_body(data, body)
     if data.mode == "email":
         topic = focus(data)[0]
         return (f"Subject: Support with {topic}\n\nHello,\n\n{body}\n\n"
@@ -151,6 +199,10 @@ async def generate(data, key):
 
 @router.post("/generate-advice", response_model_exclude_none=True, dependencies=[Depends(allow_request)])
 async def advisor_endpoint(data: GeminiRequest) -> Draft:
+    return await make_draft(data)
+
+
+async def make_draft(data):
     key = os.getenv("GEMINI_API_KEY")
     if os.getenv("ENABLE_GEMINI") != "1":
         reason = "disabled"
