@@ -117,7 +117,7 @@ class PortfolioTests(unittest.TestCase):
             self.assertEqual(self.client.post(url, headers=headers, json={**payload, **extra}).status_code, 422)
         result = self.client.post(url, headers=headers, json=payload).json()
         self.assertEqual(result["source"], "fallback")
-        self.assertIn("progress review", result["advice"])
+        self.assertEqual(result["advice"].count("short chat"), 1)
         self.assertIn("deadline", result["advice"])
 
     def test_early_provider(self):
@@ -132,3 +132,13 @@ class PortfolioTests(unittest.TestCase):
             response = self.client.post("/early-advice", headers=headers, json=payload).json()
             self.assertEqual(response["source"], "fallback")
             self.assertIn("offline work", response["advice"])
+
+    def test_tutor_voice_and_email(self):
+        req = advisor.EarlyRequest(day=90, topic="routine", mode="advice")
+        with self.assertRaises(ValueError):
+            advisor.compose(req, "Plan your study time.")
+        self.assertIn("Ask the student", advisor.compose(req, "Ask the student about their routine."))
+        req.mode = "email"
+        with self.assertRaises(ValueError):
+            advisor.compose(req, "Let's check in at the mid-module review.")
+        self.assertIn("Hello,\n\nHow", advisor.compose(req, "How is the module going?"))

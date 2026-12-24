@@ -45,3 +45,26 @@ it('discards a pending reply on stage change',async()=>{
   expect(screen.queryByText('Old advice')).toBeNull();
   expect(screen.getByText('Get advice')).toBeEnabled();
 });
+
+it('keeps the exact snapshot and email when a case is reopened',async()=>{
+  const email='Subject: Study routine\n\nHello,\n\nWould a short exercise help?';
+  const api={post:async()=>({data:{source:'gemini',advice:email}})};
+  let record;
+  const {unmount}=render(<EarlyReview api={api} id={45462} saveCase={x=>{record=x;}}/>);
+  fireEvent.change(screen.getByRole('combobox'),{target:{value:'90'}});
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(screen.getByText('Draft email'));
+  fireEvent.click(await screen.findByText('Log case'));
+  expect(record.day).toBe(90);
+  expect(record.grades).toBe(true);
+  expect(record.summary).toContain('1 click in');
+  expect(record.draft.advice).toBe(email);
+  unmount();
+  render(<EarlyReview id={45462} saved={record}/>);
+  expect(screen.getByRole('combobox')).toBeDisabled();
+  expect(screen.getByRole('checkbox')).toBeChecked();
+  expect(screen.getByText('Subject: Study routine')).toBeVisible();
+  expect(screen.queryByText('Log case')).toBeNull();
+  const {makeReport}=await import('./report');
+  expect(makeReport(record).output('arraybuffer').byteLength).toBeGreaterThan(1000);
+});
