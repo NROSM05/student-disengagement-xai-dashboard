@@ -1,8 +1,10 @@
+import { clicks } from './reviewText';
 import { draftLines } from './draftLines';
 import { jsPDF } from 'jspdf';
 
 export function makeReport(record) {
   const doc = new jsPDF({unit: 'pt', format: 'a4', compress: true});
+  const early = record.kind === "early";
   const m = record.studentMetrics;
   const stamp = v => v ? new Date(v).toISOString().slice(0,16).replace('T',' ') + ' UTC' : 'Unavailable';
   const ink = '#122640', blue = '#1755bc';
@@ -26,13 +28,23 @@ export function makeReport(record) {
     }
   }
   header();
-  line('Prediction time: ' + stamp(record.predictedAt));
-  line('Case logged: ' + stamp(record.timestamp?.toDate?.()));
+  if (!early) line('Prediction time: ' + stamp(record.predictedAt));
+  line(early && !record.timestamp ? 'Review preview' : 'Case logged: ' + stamp(record.timestamp?.toDate?.()));
   line('Report created: ' + stamp(Date.now()));
   y+=14;
   const probability = Number.isFinite(record.probability) ? (100*record.probability).toFixed(1)+'%' : 'Unavailable';
+  if (early) {
+    const r=record.snapshot;
+    line('Early Warning / AAA 2013J / Day '+record.day+' / Historical simulation',true);
+    line('Estimated pass probability: '+probability+'     /     Reference: '+(100*r.baseline_pass).toFixed(1)+'%',true);
+    line('Withdrawals count as non-passes. The sample includes training records.');
+    line('Activity: '+clicks(r.clicks)+' / Active days: '+r.active_days);
+    line(record.grades?'Simulated 14-day marking delay. '+(r.graded?r.graded+' marked.':'No marks yet.'):'Marks excluded.');
+    line(record.summary);
+  } else {
   line('Predicted ' + record.prediction + '     /     Estimated pass probability: ' + probability,true);
   line('Activity: ' + m.total_clicks + ' clicks     /     Assessment average: ' + m.avg_score + '%');
+  }
   y+=16;
   line('Contributions to the pass estimate',true);
   const rows = Object.entries(record.drivers || {}).filter(([,v]) => Number.isFinite(v)).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1]));
@@ -48,7 +60,10 @@ export function makeReport(record) {
     y+=21;
   }
   if(rows.length) line('Signed SHAP values in percentage points (pp). Associations do not imply causation.');
-  y+=16;room(45);line('Tutor notes',true);
+  y+=16;room(45);line(early ? (record.draft ?
+    (record.draft.mode==='email'?'Email draft / Unsent':'Tutor briefing')+' / '+
+    (record.draft.source==='gemini'?'Gemini-assisted':'Rule-based template') :
+    'No draft generated') : 'Tutor notes',true);
   for (const {text, heading} of draftLines(record.strategy)) {
     if (heading) room(44);
     if (text) line(text, Boolean(heading)); else y+=8;

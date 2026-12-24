@@ -61,6 +61,7 @@ const Portal = ({ goHome }) => {
   const [error, setError] = useState(null);
 
   const [interventions, setInterventions] = useState([]);
+  const [savedEarly,setSavedEarly] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const cohortAverages = useMemo(() => {
@@ -221,9 +222,23 @@ const Portal = ({ goHome }) => {
     try {
       const { makeReport } = await import('./report');
       const pdf = makeReport(record);
-      pdf.save('case-' + String(record.studentMetrics.student_id ?? 'sample').replace(/[^0-9a-z_-]/gi, '_') + '.pdf');
+      pdf.save('case-' + String(record.studentMetrics.student_id ?? 'sample').replace(/[^0-9a-z_-]/gi, '_') + (record.kind==='early' ? '-day-'+record.day : '') + '.pdf');
     } catch {
       setError('PDF export failed. Please try again.');
+    }
+  };
+
+  const logEarly = async record => {
+    if (!user || saving || !record.draft) return;
+    setSaving(true);
+    try {
+      const ref = collection(db, 'artifacts', projectAppId, 'users', user.uid, 'interventions');
+      await addDoc(ref, {...record, timestamp:serverTimestamp(), status:'Committed'});
+      setView('history');
+    } catch {
+      setError('Unable to save the review. Check your connection and permissions.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -251,6 +266,11 @@ const Portal = ({ goHome }) => {
   };
 
   const reloadFromLog = (log) => {
+    if (log.kind === 'early') {
+      setSavedEarly(log);
+      setView('savedEarly');
+      return;
+    }
     resetAnalysis();
     setMode("full");
     setSelectedId(log.studentMetrics?.student_id || 'Historical Case');
@@ -387,7 +407,7 @@ const Portal = ({ goHome }) => {
                   ))}
                 </div>
                 <div role="tabpanel" id="early-panel" aria-labelledby="early-tab" hidden={mode!=='early'}>
-                  <EarlyReview api={api} key={selectedId} id={selectedId} choose={()=>setView('cohort')} />
+                  <EarlyReview download={downloadReport} saveCase={logEarly} saving={saving} api={api} key={selectedId} id={selectedId} choose={()=>setView('cohort')} />
                 </div>
                 <div role="tabpanel" id="full-panel" aria-labelledby="full-tab" hidden={mode!=='full'}>
                 {mode==='full' && (
@@ -461,6 +481,13 @@ const Portal = ({ goHome }) => {
               </section>
             )}
 
+            {view === 'savedEarly' && savedEarly && (
+              <section>
+                <button className="mb-5 font-bold text-blue-700" onClick={()=>setView('history')}>← Back to logs</button>
+                <h2 className="mb-6 text-xl font-black">Saved early warning review · Read only</h2>
+                <EarlyReview key={savedEarly.id} id={savedEarly.studentMetrics.student_id} saved={savedEarly} download={downloadReport}/>
+              </section>
+            )}
             {view === 'history' && (
               <div className="space-y-8">
                 <h2 className="text-3xl font-black tracking-tighter text-slate-900">Institutional Caseload</h2>
@@ -472,7 +499,8 @@ const Portal = ({ goHome }) => {
                                 <div className="p-2 opacity-0 group-hover:opacity-100 transition"><ExternalLink size={16} className="text-blue-500" /></div>
                             </div>
                             <div className="flex justify-between items-start mb-6">
-                                <span className={`text-[9px] font-black px-3 py-1 rounded-full text-white ${item.prediction === 'Pass' ? 'bg-emerald-500' : 'bg-rose-500'}`}>Predicted {item.prediction}</span>
+                                {item.kind==='early' ? <span className="text-xs font-bold text-blue-700">Early Warning · Day {item.day} · {item.draft.mode==='email'?'Email draft':'Briefing'}</span> :
+                                <span className={`text-[9px] font-black px-3 py-1 rounded-full text-white ${item.prediction === 'Pass' ? 'bg-emerald-500' : 'bg-rose-500'}`}>Predicted {item.prediction}</span>}
                                 <span className="text-[9px] font-bold text-slate-300 uppercase">{item.timestamp?.toDate().toLocaleDateString()}</span>
                             </div>
                             <p className="text-xs italic leading-relaxed text-slate-600 border-l-4 border-blue-100 pl-4 mb-6 line-clamp-4">{item.strategy}</p>

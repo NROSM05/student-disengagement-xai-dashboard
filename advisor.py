@@ -1,5 +1,6 @@
 """Authenticated advisor API. Only a support topic and writing instructions reach Gemini."""
 import os
+import re
 import time
 from collections import deque
 from threading import Lock
@@ -103,9 +104,13 @@ SUPPORT = {
 
 def early_body(data, body):
     if data.mode == "advice":
+        if re.search(r"\b(you|your|yours|yourself)\b", body, re.I):
+            raise ValueError("Expected tutor-facing advice")
         return f"Recommendation:\n{body}"
+    if re.search(r"\b(check in|progress review|mid.module review|short chat|this week)\b", body, re.I):
+        raise ValueError("Repeated email boilerplate")
     return (f"Subject: Support with {SUPPORT[data.topic][0]}\n\nHello,\n\n"
-            f"I wanted to check in {STAGES[data.day]}. {body}\n\n"
+            f"{body}\n\n"
             "Would you like to arrange a short chat this week?\n\nBest wishes,\nYour tutor")
 
 
@@ -156,7 +161,6 @@ def fallback(data):
 
 
 def checked_body(text):
-    import re
     text = text.strip()
     if not text or len(text.split()) > 85 or re.search(
         r"[\d%*#<>\[\]_]|\b(?:clicks?|scores?|marks?|grades?|average|percent|zero|probability|"
@@ -175,6 +179,13 @@ async def generate(data, key):
             if data.mode == "email" else
             "Suggest a practical next step for a tutor and include a question to ask the student. "
             "Write in the imperative. The app supplies the analysis separately.")
+    if isinstance(data, EarlyRequest):
+        task = ("Write a brief, warm email body to one student. Offer one specific activity "
+                "and ask one relevant question. No introduction, check-in, review label, "
+                "meeting request, greeting or closing. Avoid repeating the topic."
+                if data.mode == "email" else
+                "Write instructions for the tutor. Start with Ask the student, Offer or Invite. "
+                "Use indirect questions. Never address the student directly or use you or your.")
     prompt = (f"{task} Focus on {focus(data)[0]}. Write two short sentences under sixty words. "
               "Plain text only. No headings, placeholders, names, numbers, metrics or academic outcomes. "
               "Do not describe the student's ability, motivation, behaviour or circumstances. "
